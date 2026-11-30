@@ -1,14 +1,14 @@
 /*
  * AC Swing Card
- * Graphical swing / fix control for an air conditioner.
- * Two views (Vertical = side view, Horizontal = top view). Tap a wedge to fix
- * the airflow in that direction, tap a chip to start a swing. Works with
- * `select` / `input_select` entities. Styling matches ac-control-card
- * (Mushroom or Bubble).
+ * Compact graphical swing / fix control for an air conditioner.
+ * Vertical = side view, Horizontal = top view. Inner wedges fix the airflow in
+ * one direction, the outer arcs start a swing over that range. Tap an active
+ * wedge / arc again to turn it off. Works with `select` / `input_select`
+ * entities. Styling matches ac-control-card (Mushroom or Bubble).
  */
 const TAG = "ac-swing-card";
 const EDITOR_TAG = "ac-swing-card-editor";
-const CARD_VERSION = "0.1.0-beta";
+const CARD_VERSION = "0.2.0-beta";
 const DEFAULT_RGB = "0,188,212";
 
 const AXES = {
@@ -21,41 +21,62 @@ const UNAVAILABLE = ["unavailable", "unknown"];
 // ---------- geometry ----------
 // Angles are in degrees, SVG style: 0 = right, 90 = down, 180 = left.
 // Every axis has 5 fixed positions ("slots") laid out as wedges around the outlet.
-const GEO = {
-  // side view: unit on the left wall, air goes from "up" (along the ceiling) to "down" (to the floor)
-  vertical: { w: 270, h: 226, ox: 96, oy: 54, r: 165, r0: 34, span: (i) => [18 * i, 18 * (i + 1)] },
+// Swing options are drawn as arcs in rings around the wedges.
+const RING_T = 14, RING_GAP = 2, WEDGE_R0 = 20;
+function makeGeo(axis, rings) {
+  if (axis === "vertical") {
+    // side view: unit on the left wall, air goes from "up" (along the ceiling) to "down" (to the floor)
+    const rw = 100, base = rw + 4, R = base + rings * (RING_T + RING_GAP), ox = 74, oy = 44;
+    return { axis, ox, oy, rw, r0: WEDGE_R0, base, R, w: ox + R + 6, h: oy + R + 6, span: (i) => [18 * i, 18 * (i + 1)] };
+  }
   // top view: unit on the top wall, air fans out left -> right
-  horizontal: {
-    w: 320, h: 190, ox: 160, oy: 32, r: 150, r0: 30,
+  const rw = 76, base = rw + 4, R = base + rings * (RING_T + RING_GAP), w = 2 * R + 12;
+  return {
+    axis, ox: w / 2, oy: 30, rw, r0: WEDGE_R0, base, R, w, h: 30 + R + 6,
     span: (i, flip) => { const k = flip ? 4 - i : i; return [180 - 36 * (k + 1), 180 - 36 * k]; },
-  },
-};
+  };
+}
+const ringIn = (g, k) => g.base + k * (RING_T + RING_GAP);
 const rad = (d) => (d * Math.PI) / 180;
 const pt = (g, r, deg) => [g.ox + r * Math.cos(rad(deg)), g.oy + r * Math.sin(rad(deg))];
 const f1 = (n) => n.toFixed(1);
 
-function sector(g, t1, t2, gap = 1.2) {
+// ring sector between radii ri..ro and angles t1..t2
+function sector(g, ri, ro, t1, t2, gap = 1.2) {
   const a = t1 + gap, b = t2 - gap;
-  const [x1, y1] = pt(g, g.r, a), [x2, y2] = pt(g, g.r, b);
-  const [x3, y3] = pt(g, g.r0, b), [x4, y4] = pt(g, g.r0, a);
-  return `M${f1(x4)} ${f1(y4)}L${f1(x1)} ${f1(y1)}A${g.r} ${g.r} 0 0 1 ${f1(x2)} ${f1(y2)}L${f1(x3)} ${f1(y3)}A${g.r0} ${g.r0} 0 0 0 ${f1(x4)} ${f1(y4)}Z`;
+  const [x1, y1] = pt(g, ro, a), [x2, y2] = pt(g, ro, b);
+  const [x3, y3] = pt(g, ri, b), [x4, y4] = pt(g, ri, a);
+  return `M${f1(x4)} ${f1(y4)}L${f1(x1)} ${f1(y1)}A${ro} ${ro} 0 0 1 ${f1(x2)} ${f1(y2)}L${f1(x3)} ${f1(y3)}A${ri} ${ri} 0 0 0 ${f1(x4)} ${f1(y4)}Z`;
 }
 
-function scenery(axis) {
-  if (axis === "vertical") {
+// place swing arcs in rings so that overlapping ranges never share a ring; returns ring count
+function packRings(items) {
+  const sorted = [...items].sort((a, b) => (a.range[1] - a.range[0]) - (b.range[1] - b.range[0]) || a.range[0] - b.range[0]);
+  const rings = [];
+  sorted.forEach((it) => {
+    let r = rings.find((ring) => ring.every((x) => x.range[1] < it.range[0] || x.range[0] > it.range[1]));
+    if (!r) { r = []; rings.push(r); }
+    r.push(it);
+    it.ring = rings.indexOf(r);
+  });
+  return rings.length;
+}
+
+function scenery(g) {
+  if (g.axis === "vertical") {
     return `
-      <line class="sc" x1="0" y1="8" x2="270" y2="8"/>
-      <line class="sc" x1="10" y1="0" x2="10" y2="226"/>
-      <line class="sc" x1="10" y1="221" x2="270" y2="221"/>
-      <rect class="unit" x="16" y="14" width="96" height="40" rx="10"/>
-      <line class="slit" x1="64" y1="47" x2="106" y2="47"/>`;
+      <line class="sc" x1="0" y1="6" x2="${g.w}" y2="6"/>
+      <line class="sc" x1="8" y1="0" x2="8" y2="${g.h}"/>
+      <line class="sc" x1="8" y1="${g.h - 3}" x2="${g.w}" y2="${g.h - 3}"/>
+      <rect class="unit" x="14" y="10" width="${g.ox}" height="${g.oy - 10}" rx="9"/>
+      <line class="slit" x1="${g.ox - 36}" y1="${g.oy - 6}" x2="${g.ox - 4}" y2="${g.oy - 6}"/>`;
   }
   return `
-    <line class="sc" x1="6" y1="8" x2="314" y2="8"/>
-    <line class="sc" x1="6" y1="8" x2="6" y2="190"/>
-    <line class="sc" x1="314" y1="8" x2="314" y2="190"/>
-    <rect class="unit" x="100" y="12" width="120" height="20" rx="8"/>
-    <line class="slit" x1="116" y1="27" x2="204" y2="27"/>`;
+    <line class="sc" x1="4" y1="8" x2="${g.w - 4}" y2="8"/>
+    <line class="sc" x1="2" y1="8" x2="2" y2="${g.h}"/>
+    <line class="sc" x1="${g.w - 2}" y1="8" x2="${g.w - 2}" y2="${g.h}"/>
+    <rect class="unit" x="${g.ox - 50}" y="11" width="100" height="${g.oy - 11}" rx="8"/>
+    <line class="slit" x1="${g.ox - 36}" y1="${g.oy - 5}" x2="${g.ox + 36}" y2="${g.oy - 5}"/>`;
 }
 
 // ---------- option recognition ----------
@@ -124,8 +145,8 @@ class AcSwingCard extends HTMLElement {
         ha-card {
           --rgb: 142,142,147;
           --icon-rgb: 142,142,147;
-          position: relative; overflow: hidden; box-sizing: border-box; padding: 12px;
-          display: flex; flex-direction: column; gap: 12px;
+          position: relative; overflow: hidden; box-sizing: border-box; padding: 8px 10px;
+          display: flex; flex-direction: column; gap: 6px;
           background: rgba(var(--rgb), .06);
           border: none; box-shadow: none;
           -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
@@ -138,6 +159,11 @@ class AcSwingCard extends HTMLElement {
           50% { box-shadow: inset 0 0 25px rgba(var(--rgb), .38); }
         }
         ha-card.active.static { animation: none; box-shadow: inset 0 0 14px rgba(var(--rgb), .22); }
+        /* "Card mode coloring" off: plain card, no tint, no glow */
+        ha-card.plain, ha-card.plain:not(.off) {
+          background: var(--ha-card-background, var(--card-background-color)); -webkit-backdrop-filter: none; backdrop-filter: none;
+          animation: none; box-shadow: none;
+        }
 
         [hidden] { display: none !important; }
         button { font: inherit; }
@@ -155,83 +181,70 @@ class AcSwingCard extends HTMLElement {
           transition: color .3s, background .3s, opacity .3s;
         }
         .tile ha-icon { --mdc-icon-size: 40px; display: flex; }
+        ha-card:not(.bubble) .head { min-height: 40px; }
         ha-card.off .tile { opacity: .5; }
         .info { flex: 1; min-width: 0; }
         .name { font-size: 14px; font-weight: 500; line-height: 1.5; color: var(--primary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .sub { font-size: 12px; line-height: 1.5; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        /* tabs */
-        .track { padding: 4px; border-radius: 16px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
+        /* tabs (only used when the two views do not fit side by side) */
+        .track { padding: 3px; border-radius: 14px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
         .seg { position: relative; display: grid; grid-template-columns: repeat(var(--n, 1), 1fr); }
         .ind {
           position: absolute; top: 0; bottom: 0; left: 0; width: calc(100% / var(--n, 1));
-          transform: translateX(calc(var(--i, 0) * 100%)); border-radius: 12px; pointer-events: none;
+          transform: translateX(calc(var(--i, 0) * 100%)); border-radius: 11px; pointer-events: none;
           background: rgba(var(--icon-rgb), .2); box-shadow: inset 0 0 0 1px rgba(var(--icon-rgb), .4);
           transition: transform .3s cubic-bezier(.4, 0, .2, 1), background .3s;
         }
         .tab {
-          all: unset; box-sizing: border-box; position: relative; z-index: 1; cursor: pointer; height: 44px;
-          display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 12px;
-          color: var(--secondary-text-color); font-size: 13px; font-weight: 600; --mdc-icon-size: 22px;
+          all: unset; box-sizing: border-box; position: relative; z-index: 1; cursor: pointer; height: 36px;
+          display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 11px;
+          color: var(--secondary-text-color); font-size: 12.5px; font-weight: 600; --mdc-icon-size: 20px;
           transition: color .2s; -webkit-tap-highlight-color: transparent;
         }
         .tab.on { color: rgb(var(--icon-rgb)); }
 
         /* panels */
-        .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-        .panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-        .phead { display: flex; align-items: center; gap: 8px; color: var(--secondary-text-color); font-size: 13px; font-weight: 500; --mdc-icon-size: 18px; }
+        .panels { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 8px 12px; }
+        .panel { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .phead { display: flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--secondary-text-color); font-size: 12px; font-weight: 500; --mdc-icon-size: 16px; }
         .phead ha-icon { display: flex; }
-        .phead .pv { margin-left: auto; font-size: 14px; font-weight: 600; color: var(--primary-text-color); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .off-val .pv { color: var(--secondary-text-color); font-weight: 500; }
-        .stage { border-radius: 16px; background: color-mix(in srgb, var(--primary-text-color) 4%, transparent); padding: 6px; display: flex; justify-content: center; }
-        svg { width: 100%; max-width: 360px; height: auto; display: block; -webkit-user-select: none; user-select: none; }
-        .horizontal svg { max-width: 420px; }
+        .phead .pv { margin-left: auto; font-size: 12.5px; font-weight: 600; color: rgb(var(--icon-rgb)); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .phead.off-val .pv { color: var(--secondary-text-color); font-weight: 500; }
+        svg { width: 100%; height: auto; display: block; -webkit-user-select: none; user-select: none; }
 
-        .sc { stroke: rgba(var(--rgb), .25); stroke-width: 2; stroke-linecap: round; }
-        .unit { fill: rgba(var(--rgb), .18); stroke: rgba(var(--rgb), .55); stroke-width: 1.5; }
-        .slit { stroke: rgba(var(--rgb), .55); stroke-width: 2.5; stroke-linecap: round; }
+        .sc { stroke: rgba(var(--icon-rgb), .25); stroke-width: 2; stroke-linecap: round; }
+        .unit { fill: rgba(var(--icon-rgb), .18); stroke: rgba(var(--icon-rgb), .55); stroke-width: 1.5; }
+        .slit { stroke: rgba(var(--icon-rgb), .55); stroke-width: 2.5; stroke-linecap: round; }
 
-        .wd { fill: rgba(var(--rgb), .10); stroke: rgba(var(--rgb), .28); stroke-width: 1; cursor: pointer; transition: fill .2s, stroke .2s; -webkit-tap-highlight-color: transparent; }
-        @media (hover: hover) { .wd:hover { fill: rgba(var(--rgb), .22); } }
-        .wd:active { fill: rgba(var(--rgb), .34); }
-        .wd.on { fill: rgba(var(--rgb), .38); stroke: rgb(var(--rgb)); stroke-width: 1.5; }
-        .wd.empty { fill: rgba(var(--rgb), .04); stroke: rgba(var(--rgb), .1); pointer-events: none; cursor: default; }
-        .wl { font-size: 10px; font-weight: 600; fill: var(--secondary-text-color); text-anchor: middle; dominant-baseline: central; pointer-events: none; opacity: .75; }
-        .wl.on { fill: rgb(var(--rgb)); opacity: 1; }
+        /* fix wedges + swing arcs share the same look */
+        .wd, .ar { fill: rgba(var(--icon-rgb), .10); stroke: rgba(var(--icon-rgb), .28); stroke-width: 1; cursor: pointer; transition: fill .2s, stroke .2s; -webkit-tap-highlight-color: transparent; }
+        @media (hover: hover) { .wd:hover, .ar:hover { fill: rgba(var(--icon-rgb), .22); } }
+        .wd:active, .ar:active { fill: rgba(var(--icon-rgb), .34); }
+        .wd.on, .ar.on { fill: rgba(var(--icon-rgb), .38); stroke: rgb(var(--icon-rgb)); stroke-width: 1.5; }
+        .wd.empty { fill: rgba(var(--icon-rgb), .04); stroke: rgba(var(--icon-rgb), .1); pointer-events: none; cursor: default; }
+        .al { font-size: 8.5px; font-weight: 600; fill: var(--secondary-text-color); text-anchor: middle; dominant-baseline: central; pointer-events: none; opacity: .85; }
+        .al.on { fill: rgb(var(--icon-rgb)); opacity: 1; }
 
-        .band { fill: rgba(var(--rgb), .16); pointer-events: none; animation: pulse 2.4s ease-in-out infinite; }
+        .band { fill: rgba(var(--icon-rgb), .12); pointer-events: none; animation: pulse 2.4s ease-in-out infinite; }
         @keyframes pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
         .sweep { transform-box: view-box; transform: rotate(var(--a0)); pointer-events: none; }
         .sweep.anim { animation: sweep 2.6s ease-in-out infinite alternate; }
         @keyframes sweep { from { transform: rotate(var(--a0)); } to { transform: rotate(var(--a1)); } }
-        .beam-base { stroke: rgba(var(--rgb), .35); stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
-        .beam { stroke: rgb(var(--rgb)); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 1 10; pointer-events: none;
-                filter: drop-shadow(0 0 4px rgba(var(--rgb), .8)); animation: flow .9s linear infinite; }
+        .beam-base { stroke: rgba(var(--icon-rgb), .35); stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
+        .beam { stroke: rgb(var(--icon-rgb)); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 1 10; pointer-events: none;
+                filter: drop-shadow(0 0 4px rgba(var(--icon-rgb), .8)); animation: flow .9s linear infinite; }
+        .dot { fill: rgb(var(--icon-rgb)); filter: drop-shadow(0 0 3px rgba(var(--icon-rgb), .9)); }
         @keyframes flow { to { stroke-dashoffset: -11; } }
-        ha-card.static .beam, ha-card.static .band { animation: none; }
+        ha-card.flat .beam, ha-card.flat .band { animation: none; }
         @media (prefers-reduced-motion: reduce) {
           ha-card.active { animation: none; box-shadow: inset 0 0 14px rgba(var(--rgb), .22); }
           .beam, .band, .sweep.anim { animation: none; }
         }
 
-        /* chips */
-        .chips-label { font-size: 12px; color: var(--secondary-text-color); margin: 0 0 4px 4px; }
-        .chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 4px; }
-        .chip {
-          all: unset; box-sizing: border-box; cursor: pointer; height: 40px; border-radius: 12px; padding: 0 6px;
-          display: flex; align-items: center; justify-content: center; text-align: center;
-          font-size: 12.5px; font-weight: 600; color: var(--secondary-text-color);
-          transition: background .2s, color .2s, box-shadow .2s; -webkit-tap-highlight-color: transparent;
-        }
-        .chip:active { transform: scale(.97); }
-        .chip.on { color: rgb(var(--icon-rgb)); background: rgba(var(--icon-rgb), .2); box-shadow: inset 0 0 0 1px rgba(var(--icon-rgb), .4); }
-
-        .msg { text-align: center; font-size: 13px; color: var(--secondary-text-color); padding: 8px; }
-
         /* ---------- Bubble Card style ---------- */
         ha-card.bubble, ha-card.bubble:not(.off) {
-          border-radius: 32px; padding: 8px; gap: 8px;
+          border-radius: 32px; padding: 8px 12px; gap: 4px;
           background: var(--ha-card-background, var(--card-background-color, rgba(30,30,30,1)));
           -webkit-backdrop-filter: none; backdrop-filter: none;
         }
@@ -239,8 +252,6 @@ class AcSwingCard extends HTMLElement {
         ha-card.bubble .tile ha-icon { --mdc-icon-size: 24px; }
         ha-card.bubble .track { border-radius: 24px; }
         ha-card.bubble .ind, ha-card.bubble .tab { border-radius: 20px; }
-        ha-card.bubble .stage { border-radius: 24px; }
-        ha-card.bubble .chip { border-radius: 20px; }
       </style>
       <ha-card>
         <div class="head">
@@ -282,6 +293,18 @@ class AcSwingCard extends HTMLElement {
     });
   }
 
+  connectedCallback() {
+    if (!this._ro) {
+      this._ro = new ResizeObserver(() => {
+        const w = this._card.clientWidth;
+        if (Math.abs(w - (this._cw || 0)) > 1) { this._cw = w; this._render(); }
+      });
+    }
+    this._ro.observe(this._card);
+  }
+
+  disconnectedCallback() { this._ro?.disconnect(); }
+
   // ---------- HA integration ----------
   static getConfigElement() { return document.createElement(EDITOR_TAG); }
 
@@ -314,8 +337,8 @@ class AcSwingCard extends HTMLElement {
     this._render();
   }
 
-  getCardSize() { return 6; }
-  getGridOptions() { return { columns: 12, min_columns: 6 }; }
+  getCardSize() { return 3; }
+  getGridOptions() { return { columns: 12, min_columns: 4 }; }
 
   // ---------- model ----------
   _sel(id) {
@@ -333,14 +356,13 @@ class AcSwingCard extends HTMLElement {
     const sw = swId ? this._sel(swId) : null;
     const fx = fxId ? this._sel(fxId) : null;
     const slots = [null, null, null, null, null];
-    const extraFix = [];
     (fx?.options || []).forEach((o) => {
       if (isOff(o)) return;
       const s = fixSlot(axis, o);
       if (s != null && !slots[s]) slots[s] = o;
-      else extraFix.push(o);
     });
     const swings = (sw?.options || []).filter((o) => !isOff(o)).map((o) => ({ o, range: swingRange(axis, o) }));
+    const g = makeGeo(axis, packRings(swings));
     const swOn = !!sw && !sw.unavailable && !isOff(sw.state);
     const fxOn = !!fx && !fx.unavailable && !isOff(fx.state);
     const slot = fxOn ? slots.indexOf(fx.state) : -1;
@@ -349,94 +371,107 @@ class AcSwingCard extends HTMLElement {
     else if (swOn && fxOn) text = `${sw.state} + ${fx.state}`;
     else if (swOn) text = sw.state;
     else if (fxOn) text = fx.state;
-    return { axis, sw, fx, slots, extraFix, swings, swOn, fxOn, slot, text };
+    return { axis, g, sw, fx, slots, swings, swOn, fxOn, slot, text };
   }
 
   // ---------- render ----------
   _svg(m) {
-    const g = GEO[m.axis];
+    const g = m.g;
     const flip = this._config.flip_horizontal === true && m.axis === "horizontal";
-    const anim = this._config.animation !== false;
-    const labels = AXES[m.axis].labels;
-    const beam = (extra = "") => {
-      const x1 = g.ox + g.r0 + 2, x2 = g.ox + g.r - 6;
+    const flow = this._config.airflow_animation !== false;
+    const beam = () => {
+      const x1 = g.ox + g.r0 + 2, x2 = g.ox + g.rw - 6;
       return `<line class="beam-base" x1="${x1}" y1="${g.oy}" x2="${x2}" y2="${g.oy}"/><line class="beam" x1="${x1}" y1="${g.oy}" x2="${x2}" y2="${g.oy}"/>`;
     };
 
-    let s = `<svg viewBox="0 0 ${g.w} ${g.h}" role="group" aria-label="${esc(AXES[m.axis].title)} airflow direction">`;
-    s += scenery(m.axis);
+    let s = `<svg viewBox="0 0 ${f1(g.w)} ${f1(g.h)}" role="group" aria-label="${esc(AXES[m.axis].title)} airflow direction">`;
+    s += scenery(g);
 
+    // fix wedges
     for (let i = 0; i < 5; i++) {
       const [t1, t2] = g.span(i, flip);
       const opt = m.slots[i];
-      const d = sector(g, t1, t2);
+      const d = sector(g, g.r0, g.rw, t1, t2);
       if (!opt) { s += `<path class="wd empty" d="${d}"/>`; continue; }
       const on = i === m.slot;
       s += `<path class="wd${on ? " on" : ""}" data-kind="fix" data-axis="${m.axis}" data-opt="${esc(opt)}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(opt)}" d="${d}"><title>${esc(opt)}</title></path>`;
-      const [lx, ly] = pt(g, (g.r + g.r0) / 2 + 8, (t1 + t2) / 2);
-      s += `<text class="wl${on ? " on" : ""}" x="${f1(lx)}" y="${f1(ly)}">${esc(labels[i])}</text>`;
     }
 
-    if (m.swOn) {
-      const rg = m.swings.find((x) => x.o === m.sw.state)?.range || [0, 4];
+    // swing arcs, one ring per non-overlapping group, labelled along the arc
+    const span = (rg) => {
       const all = [...g.span(rg[0], flip), ...g.span(rg[1], flip)];
-      const lo = Math.min(...all), hi = Math.max(...all);
-      const a0 = lo + 4, a1 = hi - 4;
-      s += `<path class="band" d="${sector(g, lo, hi, 0)}"/>`;
-      s += `<g class="sweep${anim ? " anim" : ""}" style="transform-origin:${g.ox}px ${g.oy}px;--a0:${f1(anim ? a0 : (a0 + a1) / 2)}deg;--a1:${f1(a1)}deg">${beam()}</g>`;
+      return [Math.min(...all), Math.max(...all)];
+    };
+    let active = null;
+    m.swings.forEach((x) => {
+      const [lo, hi] = span(x.range);
+      const ri = ringIn(g, x.ring), ro = ri + RING_T;
+      const on = m.swOn && m.sw.state === x.o;
+      if (on) active = { x, lo, hi, ri, ro };
+      s += `<path class="ar${on ? " on" : ""}" data-kind="swing" data-axis="${m.axis}" data-opt="${esc(x.o)}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(x.o)}" d="${sector(g, ri, ro, lo, hi)}"><title>${esc(x.o)}</title></path>`;
+      const c = (lo + hi) / 2, [tx, ty] = pt(g, (ri + ro) / 2, c);
+      s += `<text class="al${on ? " on" : ""}" transform="translate(${f1(tx)} ${f1(ty)}) rotate(${f1(c - 90)})">${esc(chipLabel(x.o))}</text>`;
+    });
+
+    // active swing: tint over the covered wedges + a beam and a dot sweeping back and forth
+    if (active) {
+      const { lo, hi, ri, ro } = active;
+      s += `<path class="band" d="${sector(g, g.r0, g.rw, lo, hi, 0)}"/>`;
+      if (flow) {
+        const a0 = lo + 4, a1 = hi - 4, rm = (ri + ro) / 2;
+        s += `<g class="sweep anim" style="transform-origin:${f1(g.ox)}px ${f1(g.oy)}px;--a0:${f1(a0)}deg;--a1:${f1(a1)}deg">${beam()}<circle class="dot" cx="${f1(g.ox + rm)}" cy="${f1(g.oy)}" r="3.2"/></g>`;
+      }
     }
+    // active fix: steady airflow line through the chosen wedge
     if (m.slot >= 0) {
       const [t1, t2] = g.span(m.slot, flip);
-      s += `<g transform="rotate(${f1((t1 + t2) / 2)} ${g.ox} ${g.oy})" pointer-events="none">${beam()}</g>`;
+      s += `<g transform="rotate(${f1((t1 + t2) / 2)} ${f1(g.ox)} ${f1(g.oy)})" pointer-events="none">${beam()}</g>`;
     }
     return s + `</svg>`;
   }
 
-  _panelHtml(m) {
+  _panelHtml(m, scale) {
     const a = AXES[m.axis];
-    const chip = (kind, opt, label, on) =>
-      `<button class="chip${on ? " on" : ""}" data-kind="${kind}" data-axis="${m.axis}" data-opt="${esc(opt)}" aria-pressed="${on}">${esc(label)}</button>`;
-    const chips = [
-      chip("off", "", "Off", !m.swOn && !m.fxOn),
-      ...m.swings.map((x) => chip("swing", x.o, chipLabel(x.o), m.sw.state === x.o)),
-      ...m.extraFix.map((o) => chip("fix", o, chipLabel(o), m.fx.state === o)),
-    ].join("");
-    const isOffVal = !m.swOn && !m.fxOn;
+    const off = !m.swOn && !m.fxOn;
     return `
-      <div class="phead${isOffVal ? " off-val" : ""}"><ha-icon icon="${a.icon}"></ha-icon><span>${a.title}</span><span class="pv">${esc(m.text)}</span></div>
-      <div class="stage">${this._svg(m)}</div>
-      <div>
-        ${m.swings.length ? `<div class="chips-label">Swing</div>` : ""}
-        <div class="track"><div class="chips">${chips}</div></div>
-      </div>`;
+      <div class="phead${off ? " off-val" : ""}"><ha-icon icon="${a.icon}"></ha-icon><span>${a.title}</span><span class="pv">${esc(m.text)}</span></div>
+      <div style="width:${Math.round(m.g.w * scale)}px;max-width:100%">${this._svg(m)}</div>`;
   }
 
   _render() {
     if (!this._config || !this._hass) return;
     const cfg = this._config;
     const models = AXIS_IDS.map((a) => this._axisModel(a)).filter(Boolean);
-    const layout = cfg.layout === "both" ? "both" : "tabs";
+    const scale = Math.min(Math.max(Number(cfg.size) || 85, 50), 130) / 100;
     if (!this._view || !models.some((m) => m.axis === this._view)) {
       this._view = models.some((m) => m.axis === cfg.default_view) ? cfg.default_view : models[0].axis;
     }
+
+    // side by side when there is room (or when forced), otherwise tabs
+    const layout = cfg.layout === "both" || cfg.layout === "tabs" ? cfg.layout : "auto";
+    const need = models.reduce((s, m) => s + m.g.w * scale, 0) + 12 * (models.length - 1) + 24;
+    const both = models.length < 2 || layout === "both" || (layout === "auto" && (!this._cw || this._cw >= need));
+
     const anyOn = models.some((m) => m.swOn || m.fxOn);
     const rgb = toRgb(cfg.color) || DEFAULT_RGB;
+    const accent = anyOn && cfg.icon_coloring !== false ? rgb : "142,142,147";
 
     this._card.classList.toggle("bubble", cfg.card_style === "bubble");
-    this._card.classList.toggle("static", cfg.animation === false);
+    this._card.classList.toggle("static", cfg.animation === false);   // glow animation off -> steady glow
+    this._card.classList.toggle("plain", cfg.coloring === false);     // card coloring off -> no tint, no glow
+    this._card.classList.toggle("flat", cfg.airflow_animation === false);
     this._card.classList.toggle("off", !anyOn);
     this._card.classList.toggle("active", anyOn);
     this._card.style.setProperty("--rgb", anyOn ? rgb : "142,142,147");
-    this._card.style.setProperty("--icon-rgb", anyOn ? rgb : "142,142,147");
+    this._card.style.setProperty("--icon-rgb", accent);
 
-    // header
-    this._head.hidden = cfg.show_header === false;
+    // header (optional)
+    this._head.hidden = cfg.show_header !== true;
     this._tile.setAttribute("icon", cfg.icon || "mdi:weather-windy");
     this._name.textContent = cfg.name || "Swing mode";
     this._sub.textContent = models.map((m) => `${AXES[m.axis].title}: ${m.text}`).join(" · ");
 
     // tabs
-    const showTabs = layout === "tabs" && models.length > 1;
     const tabsKey = models.map((m) => m.axis).join();
     if (tabsKey !== this._tabsKey) {
       this._tabsKey = tabsKey;
@@ -445,7 +480,7 @@ class AcSwingCard extends HTMLElement {
         `<div class="ind"></div>` +
         models.map((m) => `<button class="tab" data-view="${m.axis}" aria-label="${AXES[m.axis].title}"><ha-icon icon="${AXES[m.axis].icon}"></ha-icon>${AXES[m.axis].title}</button>`).join("");
     }
-    this._tabs.hidden = !showTabs;
+    this._tabs.hidden = both;
     this._seg.style.setProperty("--i", Math.max(models.findIndex((m) => m.axis === this._view), 0));
     this._seg.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.view === this._view));
 
@@ -453,9 +488,9 @@ class AcSwingCard extends HTMLElement {
     AXIS_IDS.forEach((axis) => {
       const m = models.find((x) => x.axis === axis);
       const el = this._panel[axis];
-      el.hidden = !m || (layout === "tabs" && axis !== this._view);
+      el.hidden = !m || (!both && axis !== this._view);
       if (!m) return;
-      const html = this._panelHtml(m);
+      const html = this._panelHtml(m, scale);
       if (html !== this._html[axis]) { this._html[axis] = html; el.innerHTML = html; }
     });
   }
@@ -479,8 +514,7 @@ class AcSwingCard extends HTMLElement {
     };
     const exclusive = c.exclusive !== false;
 
-    if (kind === "off") { set(sw, offOf(sw)); set(fx, offOf(fx)); }
-    else if (kind === "swing" && sw) {
+    if (kind === "swing" && sw) {
       const next = sw.state === opt ? offOf(sw) : opt;
       set(sw, next);
       if (exclusive && !isOff(next)) set(fx, offOf(fx));
@@ -505,11 +539,15 @@ const EDITOR_LABELS = {
   horizontal_swing_entity: "Horizontal swing entity",
   horizontal_fix_entity: "Horizontal fix entity",
   layout: "Layout",
-  default_view: "Starting view (tabs layout)",
-  card_style: "Card style",
+  default_view: "Starting view (when shown as tabs)",
+  card_style: "Card style (icon, icon box and borders)",
   color: "Accent color override (e.g. #00bcd4)",
+  size: "Diagram size (%)",
   show_header: "Show header",
-  animation: "Airflow animation",
+  animation: "Glow animation",
+  coloring: "Card mode coloring",
+  icon_coloring: "Diagram mode coloring",
+  airflow_animation: "Airflow animation (moving beams)",
   exclusive: "Fix and swing are exclusive",
   flip_horizontal: "Flip left / right in the diagram",
 };
@@ -518,8 +556,9 @@ const EDITOR_HELPERS = {
   flip_horizontal: "Turn on if “Left” on the diagram is your right.",
 };
 const EDITOR_DEFAULTS = {
-  layout: "tabs", default_view: "vertical", card_style: "mushroom",
-  show_header: true, animation: true, exclusive: true, flip_horizontal: false,
+  layout: "auto", default_view: "vertical", card_style: "mushroom", size: 85,
+  show_header: false, animation: true, coloring: true, icon_coloring: true, airflow_animation: true,
+  exclusive: true, flip_horizontal: false,
 };
 const ENT = { entity: { domain: ["select", "input_select"] } };
 const EDITOR_SCHEMA = [
@@ -532,12 +571,16 @@ const EDITOR_SCHEMA = [
   {
     type: "expandable", name: "advanced", title: "Advanced settings", flatten: true,
     schema: [
-      { name: "layout", selector: { select: { mode: "dropdown", options: [{ value: "tabs", label: "Tabs (one view at a time)" }, { value: "both", label: "Both views together" }] } } },
+      { name: "layout", selector: { select: { mode: "dropdown", options: [{ value: "auto", label: "Auto (side by side if they fit)" }, { value: "both", label: "Always side by side" }, { value: "tabs", label: "Always tabs" }] } } },
       { name: "default_view", selector: { select: { mode: "dropdown", options: [{ value: "vertical", label: "Vertical" }, { value: "horizontal", label: "Horizontal" }] } } },
       { name: "card_style", selector: { select: { mode: "dropdown", options: [{ value: "mushroom", label: "Mushroom" }, { value: "bubble", label: "Bubble" }] } } },
+      { name: "size", selector: { number: { min: 50, max: 130, step: 5, mode: "box", unit_of_measurement: "%" } } },
       { name: "color", selector: { text: {} } },
       { name: "show_header", selector: { boolean: {} } },
       { name: "animation", selector: { boolean: {} } },
+      { name: "coloring", selector: { boolean: {} } },
+      { name: "icon_coloring", selector: { boolean: {} } },
+      { name: "airflow_animation", selector: { boolean: {} } },
       { name: "exclusive", selector: { boolean: {} } },
       { name: "flip_horizontal", selector: { boolean: {} } },
     ],
@@ -579,7 +622,7 @@ if (!window.customCards.some((c) => c.type === TAG)) {
   window.customCards.push({
     type: TAG,
     name: "AC Swing Card",
-    description: "Graphical swing and fix control for an air conditioner (vertical side view, horizontal top view).",
+    description: "Compact graphical swing and fix control for an air conditioner (vertical side view, horizontal top view).",
     preview: true,
   });
 }
