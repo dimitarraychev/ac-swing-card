@@ -8,8 +8,10 @@
  */
 const TAG = "ac-swing-card";
 const EDITOR_TAG = "ac-swing-card-editor";
-const CARD_VERSION = "0.2.0-beta";
+const CARD_VERSION = "0.3.0-beta";
 const DEFAULT_RGB = "0,188,212";
+// in tab mode only one diagram is shown, so it gets drawn this much bigger (still capped at the card width)
+const TAB_ZOOM = 2;
 
 const AXES = {
   vertical: { title: "Vertical", icon: "mdi:arrow-up-down", labels: ["Up", "M↑", "Mid", "M↓", "Down"] },
@@ -187,7 +189,7 @@ class AcSwingCard extends HTMLElement {
         .name { font-size: 14px; font-weight: 500; line-height: 1.5; color: var(--primary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .sub { font-size: 12px; line-height: 1.5; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        /* tabs (only used when the two views do not fit side by side) */
+        /* tabs: one view at a time, the current state of each axis is shown inside its tab */
         .track { padding: 3px; border-radius: 14px; background: color-mix(in srgb, var(--primary-text-color) 6%, transparent); }
         .seg { position: relative; display: grid; grid-template-columns: repeat(var(--n, 1), 1fr); }
         .ind {
@@ -197,15 +199,25 @@ class AcSwingCard extends HTMLElement {
           transition: transform .3s cubic-bezier(.4, 0, .2, 1), background .3s;
         }
         .tab {
-          all: unset; box-sizing: border-box; position: relative; z-index: 1; cursor: pointer; height: 36px;
-          display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 11px;
-          color: var(--secondary-text-color); font-size: 12.5px; font-weight: 600; --mdc-icon-size: 20px;
+          all: unset; box-sizing: border-box; position: relative; z-index: 1; cursor: pointer; min-height: 46px; min-width: 0;
+          display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 8px; border-radius: 11px;
+          color: var(--secondary-text-color); --mdc-icon-size: 20px;
           transition: color .2s; -webkit-tap-highlight-color: transparent;
         }
-        .tab.on { color: rgb(var(--icon-rgb)); }
+        .tab ha-icon { flex: none; display: flex; }
+        .tab .tl { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; text-align: left; }
+        .tab .tt { font-size: 13px; font-weight: 600; }
+        .tab .ts { font-size: 11px; font-weight: 500; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tab .ts.act { color: rgb(var(--icon-rgb)); opacity: 1; }
+        .tab.on { color: var(--primary-text-color); }
+        .tab.on ha-icon { color: rgb(var(--icon-rgb)); }
 
         /* panels */
         .panels { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 8px 12px; }
+        ha-card.tabbed .panels { align-items: center; touch-action: pan-y; }
+        ha-card.tabbed .panel { width: 100%; align-items: center; animation: fadein .25s ease-out; }
+        ha-card.tabbed .phead { display: none; }
+        @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
         .panel { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
         .phead { display: flex; align-items: center; gap: 6px; padding: 0 4px; color: var(--secondary-text-color); font-size: 12px; font-weight: 500; --mdc-icon-size: 16px; }
         .phead ha-icon { display: flex; }
@@ -239,7 +251,7 @@ class AcSwingCard extends HTMLElement {
         ha-card.flat .beam, ha-card.flat .band { animation: none; }
         @media (prefers-reduced-motion: reduce) {
           ha-card.active { animation: none; box-shadow: inset 0 0 14px rgba(var(--rgb), .22); }
-          .beam, .band, .sweep.anim { animation: none; }
+          .beam, .band, .sweep.anim, ha-card.tabbed .panel { animation: none; }
         }
 
         /* ---------- Bubble Card style ---------- */
@@ -258,7 +270,7 @@ class AcSwingCard extends HTMLElement {
           <div class="tile"><ha-icon></ha-icon></div>
           <div class="info"><div class="name"></div><div class="sub"></div></div>
         </div>
-        <div class="track" hidden><div class="seg"></div></div>
+        <div class="track" hidden><div class="seg" role="tablist"></div></div>
         <div class="panels">
           <section class="panel vertical" hidden></section>
           <section class="panel horizontal" hidden></section>
@@ -272,6 +284,7 @@ class AcSwingCard extends HTMLElement {
     this._sub = $(".sub");
     this._tabs = $(".track");
     this._seg = $(".seg");
+    this._panels = $(".panels");
     this._panel = { vertical: $(".panel.vertical"), horizontal: $(".panel.horizontal") };
     this._pend = {};
     this._html = {};
@@ -285,7 +298,29 @@ class AcSwingCard extends HTMLElement {
         this._act(t.axis, t.kind, t.opt);
       }
     }, true);
+    // swipe left / right on the diagram to switch tabs
+    this._panels.addEventListener("pointerdown", (e) => {
+      this._swipe = this._card.classList.contains("tabbed") ? { x: e.clientX, y: e.clientY } : null;
+    });
+    this._panels.addEventListener("pointerup", (e) => {
+      const s = this._swipe;
+      this._swipe = null;
+      if (!s) return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y;
+      if (Math.abs(dx) < 50 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+      const axes = this._models?.map((m) => m.axis) || [];
+      const i = axes.indexOf(this._view) + (dx < 0 ? 1 : -1);
+      if (i < 0 || i >= axes.length) return;
+      this._swiped = true;
+      setTimeout(() => (this._swiped = false), 400);
+      this._view = axes[i];
+      this.dispatchEvent(new CustomEvent("haptic", { detail: "selection", bubbles: true, composed: true }));
+      this._render();
+    });
+    this._panels.addEventListener("pointercancel", () => (this._swipe = null));
+
     this.shadowRoot.addEventListener("click", (e) => {
+      if (this._swiped) { this._swiped = false; return; }
       const t = e.target.closest("[data-kind]");
       if (t) { this._act(t.dataset.axis, t.dataset.kind, t.dataset.opt); return; }
       const tab = e.target.closest("[data-view]");
@@ -337,7 +372,7 @@ class AcSwingCard extends HTMLElement {
     this._render();
   }
 
-  getCardSize() { return 3; }
+  getCardSize() { return 4; }
   getGridOptions() { return { columns: 12, min_columns: 4 }; }
 
   // ---------- model ----------
@@ -430,12 +465,13 @@ class AcSwingCard extends HTMLElement {
     return s + `</svg>`;
   }
 
-  _panelHtml(m, scale) {
+  _panelHtml(m, scale, tabbed) {
     const a = AXES[m.axis];
     const off = !m.swOn && !m.fxOn;
+    const w = Math.round(m.g.w * scale * (tabbed ? TAB_ZOOM : 1));
     return `
       <div class="phead${off ? " off-val" : ""}"><ha-icon icon="${a.icon}"></ha-icon><span>${a.title}</span><span class="pv">${esc(m.text)}</span></div>
-      <div style="width:${Math.round(m.g.w * scale)}px;max-width:100%">${this._svg(m)}</div>`;
+      <div style="width:${w}px;max-width:100%">${this._svg(m)}</div>`;
   }
 
   _render() {
@@ -447,10 +483,14 @@ class AcSwingCard extends HTMLElement {
       this._view = models.some((m) => m.axis === cfg.default_view) ? cfg.default_view : models[0].axis;
     }
 
-    // side by side when there is room (or when forced), otherwise tabs
-    const layout = cfg.layout === "both" || cfg.layout === "tabs" ? cfg.layout : "auto";
+    this._models = models;
+
+    // tabs by default (one view at a time); "both" = always side by side; "auto" = side by side only if they fit
+    const layout = cfg.layout === "both" || cfg.layout === "auto" ? cfg.layout : "tabs";
     const need = models.reduce((s, m) => s + m.g.w * scale, 0) + 12 * (models.length - 1) + 24;
     const both = models.length < 2 || layout === "both" || (layout === "auto" && (!this._cw || this._cw >= need));
+    const tabbed = !both;
+    this._card.classList.toggle("tabbed", tabbed);
 
     const anyOn = models.some((m) => m.swOn || m.fxOn);
     const rgb = toRgb(cfg.color) || DEFAULT_RGB;
@@ -478,11 +518,19 @@ class AcSwingCard extends HTMLElement {
       this._seg.style.setProperty("--n", models.length);
       this._seg.innerHTML =
         `<div class="ind"></div>` +
-        models.map((m) => `<button class="tab" data-view="${m.axis}" aria-label="${AXES[m.axis].title}"><ha-icon icon="${AXES[m.axis].icon}"></ha-icon>${AXES[m.axis].title}</button>`).join("");
+        models.map((m) => `<button class="tab" role="tab" data-view="${m.axis}"><ha-icon icon="${AXES[m.axis].icon}"></ha-icon><span class="tl"><span class="tt">${AXES[m.axis].title}</span><span class="ts"></span></span></button>`).join("");
     }
     this._tabs.hidden = both;
     this._seg.style.setProperty("--i", Math.max(models.findIndex((m) => m.axis === this._view), 0));
-    this._seg.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.view === this._view));
+    this._seg.querySelectorAll(".tab").forEach((b) => {
+      const m = models.find((x) => x.axis === b.dataset.view);
+      const sel = b.dataset.view === this._view;
+      b.classList.toggle("on", sel);
+      b.setAttribute("aria-selected", sel);
+      const ts = b.querySelector(".ts");
+      if (m && ts.textContent !== m.text) ts.textContent = m.text;
+      ts.classList.toggle("act", !!m && (m.swOn || m.fxOn));
+    });
 
     // panels
     AXIS_IDS.forEach((axis) => {
@@ -490,9 +538,20 @@ class AcSwingCard extends HTMLElement {
       const el = this._panel[axis];
       el.hidden = !m || (!both && axis !== this._view);
       if (!m) return;
-      const html = this._panelHtml(m, scale);
+      // a lone diagram (tab mode, or only one axis configured) gets the full card width
+      const html = this._panelHtml(m, scale, tabbed || (models.length === 1 && layout !== "both"));
       if (html !== this._html[axis]) { this._html[axis] = html; el.innerHTML = html; }
     });
+
+    // keep the card the same height whichever tab is open (the two diagrams have different aspect ratios)
+    let minH = "";
+    if (tabbed && this._cw) {
+      const pad = cfg.card_style === "bubble" ? 24 : 20;
+      const avail = Math.max(this._cw - pad, 0);
+      const h = Math.max(...models.map((m) => { const w = Math.min(avail, m.g.w * scale * TAB_ZOOM); return (m.g.h * w) / m.g.w; }));
+      minH = `${Math.ceil(h)}px`;
+    }
+    if (this._panels.style.minHeight !== minH) this._panels.style.minHeight = minH;
   }
 
   // ---------- actions ----------
@@ -539,7 +598,7 @@ const EDITOR_LABELS = {
   horizontal_swing_entity: "Horizontal swing entity",
   horizontal_fix_entity: "Horizontal fix entity",
   layout: "Layout",
-  default_view: "Starting view (when shown as tabs)",
+  default_view: "Starting tab",
   card_style: "Card style (icon, icon box and borders)",
   color: "Accent color override (e.g. #00bcd4)",
   size: "Diagram size (%)",
@@ -556,7 +615,7 @@ const EDITOR_HELPERS = {
   flip_horizontal: "Turn on if “Left” on the diagram is your right.",
 };
 const EDITOR_DEFAULTS = {
-  layout: "auto", default_view: "vertical", card_style: "mushroom", size: 85,
+  layout: "tabs", default_view: "vertical", card_style: "mushroom", size: 85,
   show_header: false, animation: true, coloring: true, icon_coloring: true, airflow_animation: true,
   exclusive: true, flip_horizontal: false,
 };
@@ -571,7 +630,7 @@ const EDITOR_SCHEMA = [
   {
     type: "expandable", name: "advanced", title: "Advanced settings", flatten: true,
     schema: [
-      { name: "layout", selector: { select: { mode: "dropdown", options: [{ value: "auto", label: "Auto (side by side if they fit)" }, { value: "both", label: "Always side by side" }, { value: "tabs", label: "Always tabs" }] } } },
+      { name: "layout", selector: { select: { mode: "dropdown", options: [{ value: "tabs", label: "Tabs, one view at a time (best for mobile)" }, { value: "auto", label: "Auto (side by side if they fit)" }, { value: "both", label: "Always side by side" }] } } },
       { name: "default_view", selector: { select: { mode: "dropdown", options: [{ value: "vertical", label: "Vertical" }, { value: "horizontal", label: "Horizontal" }] } } },
       { name: "card_style", selector: { select: { mode: "dropdown", options: [{ value: "mushroom", label: "Mushroom" }, { value: "bubble", label: "Bubble" }] } } },
       { name: "size", selector: { number: { min: 50, max: 130, step: 5, mode: "box", unit_of_measurement: "%" } } },
