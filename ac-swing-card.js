@@ -8,7 +8,7 @@
  */
 const TAG = "ac-swing-card";
 const EDITOR_TAG = "ac-swing-card-editor";
-const CARD_VERSION = "0.5.0-beta";
+const CARD_VERSION = "0.5.1-beta";
 const DEFAULT_RGB = "0,188,212";
 // when only one diagram is shown (tabs), each diagram is drawn exactly this many px high at size 100%
 // (shrunk if needed so the widest one still fits the card), so both tabs look the same size.
@@ -26,7 +26,7 @@ const UNAVAILABLE = ["unavailable", "unknown"];
 // Every axis has 5 fixed positions ("slots") laid out as wedges around the outlet.
 // Swing options are drawn as arcs in rings around the wedges.
 // Both axes are drawn as the same half-circle dial (outlet at the top centre), so they are always the
-// same size and use the full card width. Vertical runs Up (left) -> Down (right), horizontal Left -> Right.
+// same size and use the full card width. Vertical runs Up (right) -> Down (left), horizontal Left -> Right.
 // Wedges (fixed positions) sit inside, swing rings outside; rings share the space left over.
 const R_OUT = 160, RING_GAP = 3, RING_MAX = 24, WEDGE_R0 = 20, WEDGE_MIN = 84, PAD = 4, PAD_B = 8;
 function makeGeo(axis, rings) {
@@ -403,7 +403,8 @@ class AcSwingCard extends HTMLElement {
   // ---------- render ----------
   _svg(m) {
     const g = m.g;
-    const flip = this._config.flip_horizontal === true && m.axis === "horizontal";
+    // vertical: Up on the right, Down on the left (flip_vertical: true puts Up on the left)
+    const flip = m.axis === "horizontal" ? this._config.flip_horizontal === true : this._config.flip_vertical !== true;
     const flow = this._config.airflow_animation !== false;
     const beam = () => {
       const x1 = g.ox + g.r0 + 2, x2 = g.ox + g.rw - 6;
@@ -606,6 +607,7 @@ const EDITOR_LABELS = {
   airflow_animation: "Airflow animation (moving beams)",
   exclusive: "Fix and swing are exclusive",
   flip_horizontal: "Flip left / right in the diagram",
+  flip_vertical: "Put Up on the left (vertical dial)",
 };
 const EDITOR_HELPERS = {
   exclusive: "Choosing a fix position turns the swing off, and the other way round.",
@@ -614,7 +616,7 @@ const EDITOR_HELPERS = {
 const EDITOR_DEFAULTS = {
   layout: "tabs", default_view: "vertical", card_style: "mushroom", size: 85,
   show_header: false, animation: true, coloring: true, icon_coloring: true, airflow_animation: true,
-  exclusive: true, flip_horizontal: false,
+  exclusive: true, flip_horizontal: false, flip_vertical: false,
 };
 const ENT = { entity: { domain: ["select", "input_select"] } };
 const EDITOR_SCHEMA = [
@@ -639,6 +641,7 @@ const EDITOR_SCHEMA = [
       { name: "airflow_animation", selector: { boolean: {} } },
       { name: "exclusive", selector: { boolean: {} } },
       { name: "flip_horizontal", selector: { boolean: {} } },
+      { name: "flip_vertical", selector: { boolean: {} } },
     ],
   },
 ];
