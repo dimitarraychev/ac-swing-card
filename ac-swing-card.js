@@ -8,11 +8,11 @@
  */
 const TAG = "ac-swing-card";
 const EDITOR_TAG = "ac-swing-card-editor";
-const CARD_VERSION = "0.3.1-beta";
+const CARD_VERSION = "0.4.0-beta";
 const DEFAULT_RGB = "0,188,212";
 // when only one diagram is shown (tabs), each diagram is drawn exactly this many px high at size 100%
 // (shrunk if needed so the widest one still fits the card), so both tabs look the same size.
-const LONE_H = 190;
+const LONE_H = 230;
 
 const AXES = {
   vertical: { title: "Vertical", icon: "mdi:arrow-up-down", labels: ["Up", "M↑", "Mid", "M↓", "Down"] },
@@ -25,24 +25,26 @@ const UNAVAILABLE = ["unavailable", "unknown"];
 // Angles are in degrees, SVG style: 0 = right, 90 = down, 180 = left.
 // Every axis has 5 fixed positions ("slots") laid out as wedges around the outlet.
 // Swing options are drawn as arcs in rings around the wedges.
-// Both axes use the same radii, and are drawn at the same px-per-unit scale, so they look the same size.
-// The viewBox is cropped tightly around the unit + fan (no walls / floor lines).
-const RING_T = 14, RING_GAP = 2, WEDGE_R0 = 20, WEDGE_RW = 88, PAD = 2;
+// Both axes use the same outer radius, so they are always drawn the same size.
+// No AC unit drawing: just a small outlet at the origin, and the fan fills the whole box.
+// Wedges sit inside, swing rings outside; rings share the space left over (fewer rings -> thicker rings).
+const R_OUT = 160, RING_GAP = 3, RING_MAX = 26, WEDGE_R0 = 20, WEDGE_MIN = 72, PAD = 2;
 function makeGeo(axis, rings) {
-  const rw = WEDGE_RW, base = rw + 4, R = base + rings * (RING_T + RING_GAP);
+  const n = Math.max(rings, 1);
+  const T = Math.min(RING_MAX, (R_OUT - WEDGE_MIN) / n - RING_GAP);
+  const R = R_OUT, rw = R - rings * (T + RING_GAP), base = rw + RING_GAP;
+  const common = { axis, rw, r0: WEDGE_R0, base, R, T };
   if (axis === "vertical") {
-    // side view: unit top-left, air goes from "up" (straight out) to "down" (to the floor)
-    const ox = 48, oy = 34;
-    return { axis, ox, oy, rw, r0: WEDGE_R0, base, R, w: ox + R + PAD, h: oy + R + PAD, span: (i) => [18 * i, 18 * (i + 1)] };
+    // side view: outlet top-left, air goes from "up" (straight out) to "down" (to the floor)
+    return { ...common, ox: PAD, oy: PAD, w: R + 2 * PAD, h: R + 2 * PAD, span: (i) => [18 * i, 18 * (i + 1)] };
   }
-  // top view: unit at the top, air fans out left -> right
-  const ox = R + PAD, oy = 30;
+  // top view: outlet top-centre, air fans out left -> right
   return {
-    axis, ox, oy, rw, r0: WEDGE_R0, base, R, w: 2 * R + 2 * PAD, h: oy + R + PAD,
+    ...common, ox: R + PAD, oy: PAD, w: 2 * R + 2 * PAD, h: R + 2 * PAD,
     span: (i, flip) => { const k = flip ? 4 - i : i; return [180 - 36 * (k + 1), 180 - 36 * k]; },
   };
 }
-const ringIn = (g, k) => g.base + k * (RING_T + RING_GAP);
+const ringIn = (g, k) => g.base + k * (g.T + RING_GAP);
 const rad = (d) => (d * Math.PI) / 180;
 const pt = (g, r, deg) => [g.ox + r * Math.cos(rad(deg)), g.oy + r * Math.sin(rad(deg))];
 const f1 = (n) => n.toFixed(1);
@@ -68,15 +70,15 @@ function packRings(items) {
   return rings.length;
 }
 
+// small outlet marker at the origin instead of a full AC unit drawing
 function scenery(g) {
+  const r = g.r0 - 6;
   if (g.axis === "vertical") {
-    return `
-      <rect class="unit" x="${PAD}" y="${PAD}" width="${g.ox + 12 - PAD}" height="${g.oy - PAD}" rx="8"/>
-      <line class="slit" x1="${g.ox - 26}" y1="${g.oy - 6}" x2="${g.ox + 4}" y2="${g.oy - 6}"/>`;
+    const [x1, y1] = pt(g, r, 0), [x2, y2] = pt(g, r, 90);
+    return `<path class="unit" d="M${f1(g.ox)} ${f1(g.oy)}L${f1(x1)} ${f1(y1)}A${r} ${r} 0 0 1 ${f1(x2)} ${f1(y2)}Z"/>`;
   }
-  return `
-    <rect class="unit" x="${g.ox - 50}" y="${PAD}" width="100" height="${g.oy - PAD}" rx="8"/>
-    <line class="slit" x1="${g.ox - 36}" y1="${g.oy - 5}" x2="${g.ox + 36}" y2="${g.oy - 5}"/>`;
+  const [x1, y1] = pt(g, r, 0), [x2, y2] = pt(g, r, 180);
+  return `<path class="unit" d="M${f1(x1)} ${f1(y1)}A${r} ${r} 0 0 1 ${f1(x2)} ${f1(y2)}Z"/>`;
 }
 
 // ---------- option recognition ----------
@@ -224,7 +226,6 @@ class AcSwingCard extends HTMLElement {
         svg { width: 100%; height: auto; display: block; -webkit-user-select: none; user-select: none; }
 
         .unit { fill: rgba(var(--icon-rgb), .18); stroke: rgba(var(--icon-rgb), .55); stroke-width: 1.5; }
-        .slit { stroke: rgba(var(--icon-rgb), .55); stroke-width: 2.5; stroke-linecap: round; }
 
         /* fix wedges + swing arcs share the same look */
         .wd, .ar { fill: rgba(var(--icon-rgb), .10); stroke: rgba(var(--icon-rgb), .28); stroke-width: 1; cursor: pointer; transition: fill .2s, stroke .2s; -webkit-tap-highlight-color: transparent; }
@@ -232,7 +233,7 @@ class AcSwingCard extends HTMLElement {
         .wd:active, .ar:active { fill: rgba(var(--icon-rgb), .34); }
         .wd.on, .ar.on { fill: rgba(var(--icon-rgb), .38); stroke: rgb(var(--icon-rgb)); stroke-width: 1.5; }
         .wd.empty { fill: rgba(var(--icon-rgb), .04); stroke: rgba(var(--icon-rgb), .1); pointer-events: none; cursor: default; }
-        .al { font-size: 8.5px; font-weight: 600; fill: var(--secondary-text-color); text-anchor: middle; dominant-baseline: central; pointer-events: none; opacity: .85; }
+        .al { font-size: 11.5px; font-weight: 600; letter-spacing: .2px; fill: var(--secondary-text-color); text-anchor: middle; dominant-baseline: central; pointer-events: none; opacity: .85; }
         .al.on { fill: rgb(var(--icon-rgb)); opacity: 1; }
 
         .band { fill: rgba(var(--icon-rgb), .12); pointer-events: none; animation: pulse 2.4s ease-in-out infinite; }
@@ -437,7 +438,7 @@ class AcSwingCard extends HTMLElement {
     let active = null;
     m.swings.forEach((x) => {
       const [lo, hi] = span(x.range);
-      const ri = ringIn(g, x.ring), ro = ri + RING_T;
+      const ri = ringIn(g, x.ring), ro = ri + g.T;
       const on = m.swOn && m.sw.state === x.o;
       if (on) active = { x, lo, hi, ri, ro };
       s += `<path class="ar${on ? " on" : ""}" data-kind="swing" data-axis="${m.axis}" data-opt="${esc(x.o)}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(x.o)}" d="${sector(g, ri, ro, lo, hi)}"><title>${esc(x.o)}</title></path>`;
