@@ -8,10 +8,11 @@
  */
 const TAG = "ac-swing-card";
 const EDITOR_TAG = "ac-swing-card-editor";
-const CARD_VERSION = "0.3.0-beta";
+const CARD_VERSION = "0.3.1-beta";
 const DEFAULT_RGB = "0,188,212";
-// in tab mode only one diagram is shown, so it gets drawn this much bigger (still capped at the card width)
-const TAB_ZOOM = 2;
+// when only one diagram is shown (tabs), each diagram is drawn exactly this many px high at size 100%
+// (shrunk if needed so the widest one still fits the card), so both tabs look the same size.
+const LONE_H = 190;
 
 const AXES = {
   vertical: { title: "Vertical", icon: "mdi:arrow-up-down", labels: ["Up", "M↑", "Mid", "M↓", "Down"] },
@@ -24,17 +25,20 @@ const UNAVAILABLE = ["unavailable", "unknown"];
 // Angles are in degrees, SVG style: 0 = right, 90 = down, 180 = left.
 // Every axis has 5 fixed positions ("slots") laid out as wedges around the outlet.
 // Swing options are drawn as arcs in rings around the wedges.
-const RING_T = 14, RING_GAP = 2, WEDGE_R0 = 20;
+// Both axes use the same radii, and are drawn at the same px-per-unit scale, so they look the same size.
+// The viewBox is cropped tightly around the unit + fan (no walls / floor lines).
+const RING_T = 14, RING_GAP = 2, WEDGE_R0 = 20, WEDGE_RW = 88, PAD = 2;
 function makeGeo(axis, rings) {
+  const rw = WEDGE_RW, base = rw + 4, R = base + rings * (RING_T + RING_GAP);
   if (axis === "vertical") {
-    // side view: unit on the left wall, air goes from "up" (along the ceiling) to "down" (to the floor)
-    const rw = 100, base = rw + 4, R = base + rings * (RING_T + RING_GAP), ox = 74, oy = 44;
-    return { axis, ox, oy, rw, r0: WEDGE_R0, base, R, w: ox + R + 6, h: oy + R + 6, span: (i) => [18 * i, 18 * (i + 1)] };
+    // side view: unit top-left, air goes from "up" (straight out) to "down" (to the floor)
+    const ox = 48, oy = 34;
+    return { axis, ox, oy, rw, r0: WEDGE_R0, base, R, w: ox + R + PAD, h: oy + R + PAD, span: (i) => [18 * i, 18 * (i + 1)] };
   }
-  // top view: unit on the top wall, air fans out left -> right
-  const rw = 76, base = rw + 4, R = base + rings * (RING_T + RING_GAP), w = 2 * R + 12;
+  // top view: unit at the top, air fans out left -> right
+  const ox = R + PAD, oy = 30;
   return {
-    axis, ox: w / 2, oy: 30, rw, r0: WEDGE_R0, base, R, w, h: 30 + R + 6,
+    axis, ox, oy, rw, r0: WEDGE_R0, base, R, w: 2 * R + 2 * PAD, h: oy + R + PAD,
     span: (i, flip) => { const k = flip ? 4 - i : i; return [180 - 36 * (k + 1), 180 - 36 * k]; },
   };
 }
@@ -67,17 +71,11 @@ function packRings(items) {
 function scenery(g) {
   if (g.axis === "vertical") {
     return `
-      <line class="sc" x1="0" y1="6" x2="${g.w}" y2="6"/>
-      <line class="sc" x1="8" y1="0" x2="8" y2="${g.h}"/>
-      <line class="sc" x1="8" y1="${g.h - 3}" x2="${g.w}" y2="${g.h - 3}"/>
-      <rect class="unit" x="14" y="10" width="${g.ox}" height="${g.oy - 10}" rx="9"/>
-      <line class="slit" x1="${g.ox - 36}" y1="${g.oy - 6}" x2="${g.ox - 4}" y2="${g.oy - 6}"/>`;
+      <rect class="unit" x="${PAD}" y="${PAD}" width="${g.ox + 12 - PAD}" height="${g.oy - PAD}" rx="8"/>
+      <line class="slit" x1="${g.ox - 26}" y1="${g.oy - 6}" x2="${g.ox + 4}" y2="${g.oy - 6}"/>`;
   }
   return `
-    <line class="sc" x1="4" y1="8" x2="${g.w - 4}" y2="8"/>
-    <line class="sc" x1="2" y1="8" x2="2" y2="${g.h}"/>
-    <line class="sc" x1="${g.w - 2}" y1="8" x2="${g.w - 2}" y2="${g.h}"/>
-    <rect class="unit" x="${g.ox - 50}" y="11" width="100" height="${g.oy - 11}" rx="8"/>
+    <rect class="unit" x="${g.ox - 50}" y="${PAD}" width="100" height="${g.oy - PAD}" rx="8"/>
     <line class="slit" x1="${g.ox - 36}" y1="${g.oy - 5}" x2="${g.ox + 36}" y2="${g.oy - 5}"/>`;
 }
 
@@ -199,7 +197,7 @@ class AcSwingCard extends HTMLElement {
           transition: transform .3s cubic-bezier(.4, 0, .2, 1), background .3s;
         }
         .tab {
-          all: unset; box-sizing: border-box; position: relative; z-index: 1; cursor: pointer; min-height: 46px; min-width: 0;
+          all: unset; box-sizing: border-box; position: relative; z-index: 1; cursor: pointer; min-height: 42px; min-width: 0;
           display: flex; align-items: center; justify-content: center; gap: 8px; padding: 4px 8px; border-radius: 11px;
           color: var(--secondary-text-color); --mdc-icon-size: 20px;
           transition: color .2s; -webkit-tap-highlight-color: transparent;
@@ -225,7 +223,6 @@ class AcSwingCard extends HTMLElement {
         .phead.off-val .pv { color: var(--secondary-text-color); font-weight: 500; }
         svg { width: 100%; height: auto; display: block; -webkit-user-select: none; user-select: none; }
 
-        .sc { stroke: rgba(var(--icon-rgb), .25); stroke-width: 2; stroke-linecap: round; }
         .unit { fill: rgba(var(--icon-rgb), .18); stroke: rgba(var(--icon-rgb), .55); stroke-width: 1.5; }
         .slit { stroke: rgba(var(--icon-rgb), .55); stroke-width: 2.5; stroke-linecap: round; }
 
@@ -465,10 +462,11 @@ class AcSwingCard extends HTMLElement {
     return s + `</svg>`;
   }
 
-  _panelHtml(m, scale, tabbed) {
+  _panelHtml(m, k, H) {
     const a = AXES[m.axis];
     const off = !m.swOn && !m.fxOn;
-    const w = Math.round(m.g.w * scale * (tabbed ? TAB_ZOOM : 1));
+    // H set: fit to that exact height (both tabs identical height); otherwise use the px-per-unit scale k
+    const w = Math.round(H ? (m.g.w * H) / m.g.h : m.g.w * k);
     return `
       <div class="phead${off ? " off-val" : ""}"><ha-icon icon="${a.icon}"></ha-icon><span>${a.title}</span><span class="pv">${esc(m.text)}</span></div>
       <div style="width:${w}px;max-width:100%">${this._svg(m)}</div>`;
@@ -532,25 +530,26 @@ class AcSwingCard extends HTMLElement {
       ts.classList.toggle("act", !!m && (m.swOn || m.fxOn));
     });
 
+    // single-view mode: every diagram is drawn at exactly the same height H (shrunk if the widest would not fit)
+    const lone = tabbed || (models.length === 1 && layout !== "both");
+    let H = 0;
+    if (lone) {
+      const avail = this._cw ? Math.max(this._cw - (cfg.card_style === "bubble" ? 24 : 20), 0) : Infinity;
+      H = Math.floor(Math.min(LONE_H * scale, ...models.map((m) => (avail * m.g.h) / m.g.w)));
+    }
+
     // panels
     AXIS_IDS.forEach((axis) => {
       const m = models.find((x) => x.axis === axis);
       const el = this._panel[axis];
       el.hidden = !m || (!both && axis !== this._view);
       if (!m) return;
-      // a lone diagram (tab mode, or only one axis configured) gets the full card width
-      const html = this._panelHtml(m, scale, tabbed || (models.length === 1 && layout !== "both"));
+      const html = this._panelHtml(m, scale, H);
       if (html !== this._html[axis]) { this._html[axis] = html; el.innerHTML = html; }
     });
 
     // keep the card the same height whichever tab is open (the two diagrams have different aspect ratios)
-    let minH = "";
-    if (tabbed && this._cw) {
-      const pad = cfg.card_style === "bubble" ? 24 : 20;
-      const avail = Math.max(this._cw - pad, 0);
-      const h = Math.max(...models.map((m) => { const w = Math.min(avail, m.g.w * scale * TAB_ZOOM); return (m.g.h * w) / m.g.w; }));
-      minH = `${Math.ceil(h)}px`;
-    }
+    const minH = tabbed ? `${H}px` : "";
     if (this._panels.style.minHeight !== minH) this._panels.style.minHeight = minH;
   }
 
