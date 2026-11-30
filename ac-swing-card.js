@@ -1,14 +1,14 @@
 /*
  * AC Swing Card
  * Compact graphical swing / fix control for an air conditioner.
- * Vertical = side view, Horizontal = top view. Inner wedges fix the airflow in
+ * Both axes are shown as the same half-circle dial. Inner wedges fix the airflow in
  * one direction, the outer arcs start a swing over that range. Tap an active
  * wedge / arc again to turn it off. Works with `select` / `input_select`
  * entities. Styling matches ac-control-card (Mushroom or Bubble).
  */
 const TAG = "ac-swing-card";
 const EDITOR_TAG = "ac-swing-card-editor";
-const CARD_VERSION = "0.4.0-beta";
+const CARD_VERSION = "0.5.0-beta";
 const DEFAULT_RGB = "0,188,212";
 // when only one diagram is shown (tabs), each diagram is drawn exactly this many px high at size 100%
 // (shrunk if needed so the widest one still fits the card), so both tabs look the same size.
@@ -16,7 +16,7 @@ const LONE_H = 230;
 
 const AXES = {
   vertical: { title: "Vertical", icon: "mdi:arrow-up-down", labels: ["Up", "M↑", "Mid", "M↓", "Down"] },
-  horizontal: { title: "Horizontal", icon: "mdi:arrow-left-right", labels: ["Left", "M·L", "Mid", "M·R", "Right"] },
+  horizontal: { title: "Horizontal", icon: "mdi:arrow-left-right", labels: ["Left", "M←", "Mid", "M→", "Right"] },
 };
 const AXIS_IDS = ["vertical", "horizontal"];
 const UNAVAILABLE = ["unavailable", "unknown"];
@@ -25,22 +25,17 @@ const UNAVAILABLE = ["unavailable", "unknown"];
 // Angles are in degrees, SVG style: 0 = right, 90 = down, 180 = left.
 // Every axis has 5 fixed positions ("slots") laid out as wedges around the outlet.
 // Swing options are drawn as arcs in rings around the wedges.
-// Both axes use the same outer radius, so they are always drawn the same size.
-// No AC unit drawing: just a small outlet at the origin, and the fan fills the whole box.
-// Wedges sit inside, swing rings outside; rings share the space left over (fewer rings -> thicker rings).
-const R_OUT = 160, RING_GAP = 3, RING_MAX = 26, WEDGE_R0 = 20, WEDGE_MIN = 72, PAD = 2;
+// Both axes are drawn as the same half-circle dial (outlet at the top centre), so they are always the
+// same size and use the full card width. Vertical runs Up (left) -> Down (right), horizontal Left -> Right.
+// Wedges (fixed positions) sit inside, swing rings outside; rings share the space left over.
+const R_OUT = 160, RING_GAP = 3, RING_MAX = 24, WEDGE_R0 = 20, WEDGE_MIN = 84, PAD = 4, PAD_B = 8;
 function makeGeo(axis, rings) {
   const n = Math.max(rings, 1);
   const T = Math.min(RING_MAX, (R_OUT - WEDGE_MIN) / n - RING_GAP);
   const R = R_OUT, rw = R - rings * (T + RING_GAP), base = rw + RING_GAP;
-  const common = { axis, rw, r0: WEDGE_R0, base, R, T };
-  if (axis === "vertical") {
-    // side view: outlet top-left, air goes from "up" (straight out) to "down" (to the floor)
-    return { ...common, ox: PAD, oy: PAD, w: R + 2 * PAD, h: R + 2 * PAD, span: (i) => [18 * i, 18 * (i + 1)] };
-  }
-  // top view: outlet top-centre, air fans out left -> right
   return {
-    ...common, ox: R + PAD, oy: PAD, w: 2 * R + 2 * PAD, h: R + 2 * PAD,
+    axis, rw, r0: WEDGE_R0, base, R, T,
+    ox: R + PAD, oy: PAD, w: 2 * R + 2 * PAD, h: R + PAD + PAD_B,
     span: (i, flip) => { const k = flip ? 4 - i : i; return [180 - 36 * (k + 1), 180 - 36 * k]; },
   };
 }
@@ -73,10 +68,6 @@ function packRings(items) {
 // small outlet marker at the origin instead of a full AC unit drawing
 function scenery(g) {
   const r = g.r0 - 6;
-  if (g.axis === "vertical") {
-    const [x1, y1] = pt(g, r, 0), [x2, y2] = pt(g, r, 90);
-    return `<path class="unit" d="M${f1(g.ox)} ${f1(g.oy)}L${f1(x1)} ${f1(y1)}A${r} ${r} 0 0 1 ${f1(x2)} ${f1(y2)}Z"/>`;
-  }
   const [x1, y1] = pt(g, r, 0), [x2, y2] = pt(g, r, 180);
   return `<path class="unit" d="M${f1(x1)} ${f1(y1)}A${r} ${r} 0 0 1 ${f1(x2)} ${f1(y2)}Z"/>`;
 }
@@ -232,6 +223,8 @@ class AcSwingCard extends HTMLElement {
         @media (hover: hover) { .wd:hover, .ar:hover { fill: rgba(var(--icon-rgb), .22); } }
         .wd:active, .ar:active { fill: rgba(var(--icon-rgb), .34); }
         .wd.on, .ar.on { fill: rgba(var(--icon-rgb), .38); stroke: rgb(var(--icon-rgb)); stroke-width: 1.5; }
+        .wl { font-size: 11.5px; font-weight: 600; fill: var(--primary-text-color); text-anchor: middle; dominant-baseline: central; pointer-events: none; opacity: .7; }
+        .wl.on { opacity: 1; font-weight: 700; }
         .wd.empty { fill: rgba(var(--icon-rgb), .04); stroke: rgba(var(--icon-rgb), .1); pointer-events: none; cursor: default; }
         .al { font-size: 11.5px; font-weight: 600; letter-spacing: .2px; fill: var(--secondary-text-color); text-anchor: middle; dominant-baseline: central; pointer-events: none; opacity: .85; }
         .al.on { fill: rgb(var(--icon-rgb)); opacity: 1; }
@@ -371,7 +364,7 @@ class AcSwingCard extends HTMLElement {
   }
 
   getCardSize() { return 4; }
-  getGridOptions() { return { columns: 12, min_columns: 4 }; }
+  getGridOptions() { return { columns: 12, min_columns: 4, rows: "auto" }; }
 
   // ---------- model ----------
   _sel(id) {
@@ -421,6 +414,7 @@ class AcSwingCard extends HTMLElement {
     s += scenery(g);
 
     // fix wedges
+    let labels = "";
     for (let i = 0; i < 5; i++) {
       const [t1, t2] = g.span(i, flip);
       const opt = m.slots[i];
@@ -428,6 +422,9 @@ class AcSwingCard extends HTMLElement {
       if (!opt) { s += `<path class="wd empty" d="${d}"/>`; continue; }
       const on = i === m.slot;
       s += `<path class="wd${on ? " on" : ""}" data-kind="fix" data-axis="${m.axis}" data-opt="${esc(opt)}" tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(opt)}" d="${d}"><title>${esc(opt)}</title></path>`;
+      // short label inside each wedge so the fixed positions are readable without hovering
+      const [lx, ly] = pt(g, g.r0 + (g.rw - g.r0) * 0.62, (t1 + t2) / 2);
+      labels += `<text class="wl${on ? " on" : ""}" x="${f1(lx)}" y="${f1(ly)}">${esc(AXES[m.axis].labels[i])}</text>`;
     }
 
     // swing arcs, one ring per non-overlapping group, labelled along the arc
@@ -460,7 +457,7 @@ class AcSwingCard extends HTMLElement {
       const [t1, t2] = g.span(m.slot, flip);
       s += `<g transform="rotate(${f1((t1 + t2) / 2)} ${f1(g.ox)} ${f1(g.oy)})" pointer-events="none">${beam()}</g>`;
     }
-    return s + `</svg>`;
+    return s + labels + `</svg>`;
   }
 
   _panelHtml(m, k, H) {
@@ -681,7 +678,7 @@ if (!window.customCards.some((c) => c.type === TAG)) {
   window.customCards.push({
     type: TAG,
     name: "AC Swing Card",
-    description: "Compact graphical swing and fix control for an air conditioner (vertical side view, horizontal top view).",
+    description: "Compact graphical swing and fix control for an air conditioner (vertical and horizontal, one tab each).",
     preview: true,
   });
 }
